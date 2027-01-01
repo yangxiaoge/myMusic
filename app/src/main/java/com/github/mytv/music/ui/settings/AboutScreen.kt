@@ -476,7 +476,7 @@ private fun AppHeader(versionName: String, versionCode: Long) {
         }
         Text("myMusic", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.headlineSmall)
         Text(
-            "版本 ${versionName.ifBlank { "1.0" }}（构建 $versionCode） · AGPL-3.0",
+            "版本 ${versionName.ifBlank { "1.0" }}（构建 $versionCode） · 个人适配版 · AGPL-3.0",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

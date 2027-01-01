@@ -1,5 +1,17 @@
 # myMusic
 
+> **个人适配版说明（修改边界声明）**
+>
+> 本仓库 Fork 自 [mytv-android/myMusic](https://github.com/mytv-android/myMusic)，继续遵循原项目 **AGPL-3.0** 协议，并保留原有版权、许可与社区链接。
+>
+> 本分支**仅包含以下自用适配改动**，其他核心功能与业务逻辑均未改动：
+> 1. **车机仪表盘白名单适配**：新增 `byd` 构建变体（`arm64-v8a`），使用 `com.luna.music` 作为统一包名，用于比亚迪 DiLink 5.0 仪表盘白名单识别及 vivo 原子岛兼容；
+> 2. **车机三分屏播放页防重叠**：在 `PhonePlayer.kt` 将 `CoverMin` 从 `200.dp` 下调至 `96.dp`，解决 `480–645 dp` 矮高窗口下歌词与波浪进度条重叠问题（正常手机无变化）；
+> 3. **vivo 原子岛 / 原子随身听协议适配**：在 `PlaybackService` 声明 `com.vivo.musicwidgetmix.support.service`，下发 `vivomusicmix.media.metadata.support_event`、`HeartRating` 并补齐 `onSetRating` 幂等收藏回调；
+> 4. **更新源与云端构建标识**：应用内更新地址指向本 Fork（`yangxiaoge/myMusic`），新增手动触发的 `.github/workflows/build-byd.yml`，并在「关于与更新」页面标注 **个人适配版**。
+>
+> 本 Fork 仅用于个人学习与自用设备适配；**如存在任何不合规、版权或署名问题，请联系我（如提交 GitHub Issue），我将第一时间配合调整或删除仓库。**
+
 <p align="center"><img src="docs/images/banner.png" alt="myMusic" width="100%"/></p>
 
 <p align="center">
