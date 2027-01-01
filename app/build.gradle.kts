@@ -90,6 +90,11 @@ android {
             dimension = "distribution"
             applicationId = "com.github.mytv.music"
         }
+        // 比亚迪 DiLink 5.0（编号 13）与 vivo 原子岛（white_music_list）双端统一白名单包名。
+        create("byd") {
+            dimension = "distribution"
+            applicationId = "com.kugou.android"
+        }
     }
 
     splits {
@@ -146,23 +151,25 @@ android {
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }
 
-// 全量 flavor 只输出通用 APK；分 ABI flavor 只输出四个单 ABI APK。
+// 全量 flavor 只输出通用 APK；byd 车机 flavor 仅输出 arm64-v8a；split 输出四个单 ABI APK。
 androidComponents {
     onVariants { variant ->
         val fullVariant = variant.productFlavors.any { it.second == "full" }
+        val bydVariant = variant.productFlavors.any { it.second == "byd" }
         variant.outputs.forEach { output ->
             val abi = output.filters
                 .firstOrNull { it.filterType == FilterConfiguration.FilterType.ABI }
                 ?.identifier
-            val keepOutput = if (fullVariant) {
-                output.outputType == VariantOutputConfiguration.OutputType.UNIVERSAL
-            } else {
-                output.outputType == VariantOutputConfiguration.OutputType.ONE_OF_MANY
+            val keepOutput = when {
+                fullVariant -> output.outputType == VariantOutputConfiguration.OutputType.UNIVERSAL
+                bydVariant -> output.outputType == VariantOutputConfiguration.OutputType.ONE_OF_MANY && abi == "arm64-v8a"
+                else -> output.outputType == VariantOutputConfiguration.OutputType.ONE_OF_MANY
             }
             output.enabled.set(keepOutput)
             if (keepOutput) {
+                val flavorSuffix = if (bydVariant) "-byd" else ""
                 val abiSuffix = abi?.let { "-$it" }.orEmpty()
-                output.outputFileName.set("myMusic-$appVersionName$abiSuffix.apk")
+                output.outputFileName.set("myMusic-$appVersionName$flavorSuffix$abiSuffix.apk")
             }
         }
     }
