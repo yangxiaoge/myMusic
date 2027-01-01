@@ -28,9 +28,57 @@ permissions:
   contents: write
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install Android SDK packages
+        run: |
+          SDKMANAGER="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools" -name sdkmanager -type f | head -1)
+          fi
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Run byd unit tests (exclude expired upstream token test)
+        run: |
+          cat > /tmp/exclude_apple_token.gradle <<'EOF'
+          allprojects {
+            tasks.withType(Test).configureEach {
+              filter {
+                // 上游既有时间敏感测试，与本项目适配改动无关，仅排除该单个用例
+                excludeTestsMatching "com.github.mytv.music.AppleTokenScrapeTest.realTokenIsNotExpired"
+              }
+            }
+          }
+          EOF
+          chmod +x ./gradlew
+          ./gradlew :app:testBydDebugUnitTest -I /tmp/exclude_apple_token.gradle --no-daemon --max-workers=2 -Porg.gradle.jvmargs=-Xmx3g -Pkotlin.compiler.execution.strategy=in-process
+
   build-byd:
+    needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      tag: ${{ steps.apk.outputs.tag }}
+      version: ${{ steps.apk.outputs.version }}
+      code: ${{ steps.apk.outputs.code }}
+      pkg: ${{ steps.apk.outputs.pkg }}
+      sha: ${{ steps.apk.outputs.sha }}
+      file: ${{ steps.apk.outputs.file }}
+      signed: ${{ steps.sign.outputs.signed }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -159,24 +207,33 @@ jobs:
           prerelease: false
           make_latest: true
 
-      - name: Notify build result via email
-        if: always() && (job.status == 'success' || job.status == 'failure')
-        continue-on-error: true
+  notify:
+    needs: [test, build-byd]
+    if: always() && (needs.test.result == 'failure' || needs.build-byd.result == 'success' || needs.build-byd.result == 'failure')
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Send build result email
         env:
           MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
           MAIL_AUTH_CODE: ${{ secrets.MAIL_AUTH_CODE }}
           MAIL_TO: ${{ secrets.MAIL_TO }}
-          JOB_STATUS: ${{ job.status }}
+          TEST_RESULT: ${{ needs.test.result }}
+          BUILD_RESULT: ${{ needs.build-byd.result }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
-          TAG: ${{ steps.apk.outputs.tag }}
-          VERSION: ${{ steps.apk.outputs.version }}
-          CODE: ${{ steps.apk.outputs.code }}
-          PKG: ${{ steps.apk.outputs.pkg }}
-          APK_SHA256: ${{ steps.apk.outputs.sha }}
-          APK_FILE: ${{ steps.apk.outputs.file }}
-          SIGNED: ${{ steps.sign.outputs.signed }}
+          TAG: ${{ needs.build-byd.outputs.tag }}
+          VERSION: ${{ needs.build-byd.outputs.version }}
+          CODE: ${{ needs.build-byd.outputs.code }}
+          PKG: ${{ needs.build-byd.outputs.pkg }}
+          APK_SHA256: ${{ needs.build-byd.outputs.sha }}
+          APK_FILE: ${{ needs.build-byd.outputs.file }}
+          SIGNED: ${{ needs.build-byd.outputs.signed }}
         run: |
           python3 - <<'PY'
           import os, smtplib, ssl, subprocess
@@ -190,7 +247,8 @@ jobs:
               print("::warning::未完整配置邮件 Secrets，跳过发信")
               raise SystemExit(0)
 
-          status = os.environ.get("JOB_STATUS", "unknown")
+          test_result = os.environ.get("TEST_RESULT", "")
+          build_result = os.environ.get("BUILD_RESULT", "")
           repo = os.environ.get("REPO", "")
           run_url = os.environ.get("RUN_URL", "")
           sha_short = os.environ.get("SHA", "")[:7]
@@ -209,17 +267,18 @@ jobs:
           except Exception:
               commit_msg = ""
 
-          if status == "success":
+          if build_result == "success":
               subject = f"✅ myMusic {tag or ('v' + version)} 构建成功"
               release_url = f"https://github.com/{repo}/releases/tag/{tag}" if tag else ""
               apk_url = f"https://github.com/{repo}/releases/download/{tag}/{apk_name}" if tag and apk_name else ""
               body = "\n".join([
                   "杨小哥，你好：",
                   "",
-                  f"GitHub Actions 构建成功（{repo}）。",
+                  f"GitHub Actions 测试与构建全部通过（{repo}）。",
                   "",
                   f"- 标签 / 版本：{tag}（versionName={version} / versionCode={code}）",
                   f"- 包名：{pkg}（arm64-v8a，自定义签名={signed}）",
+                  f"- 单元测试：✅ 通过（testBydDebugUnitTest）",
                   f"- 提交：{sha_short} {commit_msg}",
                   f"- SHA-256：{apk_sha}",
                   f"- Release 页面：{release_url}",
@@ -229,14 +288,16 @@ jobs:
                   "提示：手机与车机已指向本仓库，直接打开「设置 → 关于与更新 → 检查更新」即可升级。",
               ])
           else:
-              subject = f"❌ myMusic 构建失败（{sha_short}）"
+              stage = "单元测试" if test_result == "failure" else "Release 打包"
+              subject = f"❌ myMusic {stage}失败（{sha_short}）"
               body = "\n".join([
                   "杨小哥，你好：",
                   "",
-                  f"GitHub Actions 构建失败（{repo}）。",
+                  f"GitHub Actions 在「{stage}」阶段失败（{repo}）。",
                   "",
                   f"- 提交：{sha_short} {commit_msg}",
-                  f"- 状态：{status}",
+                  f"- 测试状态：{test_result}",
+                  f"- 构建状态：{build_result}",
                   f"- 失败日志：{run_url}",
               ])
 
@@ -249,5 +310,5 @@ jobs:
           with smtplib.SMTP_SSL("smtp.163.com", 465, context=ctx, timeout=30) as server:
               server.login(sender, auth_code)
               server.sendmail(sender, [recipient], msg.as_string())
-          print(f"已发送构建结果邮件至 {recipient}（状态={status}）")
+          print(f"已发送构建结果邮件至 {recipient}（test={test_result}, build={build_result}）")
           PY
