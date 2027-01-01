@@ -90,10 +90,10 @@ android {
             dimension = "distribution"
             applicationId = "com.github.mytv.music"
         }
-        // 比亚迪 DiLink 5.0（编号 13）与 vivo 原子岛（white_music_list）双端统一白名单包名。
+        // 比亚迪 DiLink 5.0（编号 31）与 vivo 原子岛（white_music_list）双端统一白名单包名：汽水音乐。
         create("byd") {
             dimension = "distribution"
-            applicationId = "com.kugou.android"
+            applicationId = "com.luna.music"
         }
     }
 
