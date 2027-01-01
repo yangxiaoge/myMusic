@@ -8,10 +8,10 @@ on:
         required: false
         default: ""
       create_release:
-        description: "同时发布到 GitHub Releases"
+        description: "同时发布到 GitHub Releases（含 update.json，供应用内更新）"
         required: false
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: write
@@ -72,17 +72,40 @@ jobs:
           metadata=$(find app/build/outputs/apk/byd/release -name output-metadata.json | head -1)
           version=$(jq -r '.elements[0].versionName' "$metadata")
           code=$(jq -r '.elements[0].versionCode' "$metadata")
+          pkg=$(jq -r '.applicationId' "$metadata")
+          tag="byd-v${version}.${code}"
           mkdir -p dist
           src="app/build/outputs/apk/byd/release/myMusic-${version}-byd-arm64-v8a.apk"
-          out="dist/myMusic-${version}.${code}-byd-arm64-v8a.apk"
+          apk_name="myMusic-${version}.${code}-byd-arm64-v8a.apk"
+          out="dist/${apk_name}"
           cp "$src" "$out"
           sha=$(sha256sum "$out" | awk '{print $1}')
-          echo "$sha  $(basename "$out")" > dist/SHA256SUMS.txt
-          echo "tag=byd-v${version}.${code}" >> "$GITHUB_OUTPUT"
+          size=$(stat -c%s "$out")
+          published=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          note=$(git log -1 --pretty=%s)
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/${apk_name}"
+          apk_json=$(jq -n --arg url "$url" --argjson size "$size" --arg sha "$sha" \
+            '{url:$url,size:$size,sha256:$sha}')
+          packages=$(jq -n --arg pkg "$pkg" --argjson apk "$apk_json" \
+            '{($pkg):{"arm64-v8a":$apk}}')
+          jq -n \
+            --arg schema "mymusic.update" \
+            --arg channel "stable" \
+            --argjson versionCode "$code" \
+            --arg versionName "$version" \
+            --arg tag "$tag" \
+            --arg publishedAt "$published" \
+            --arg note "$note" \
+            --argjson apk "$apk_json" \
+            --argjson packages "$packages" \
+            '{schema:$schema,channel:$channel,versionCode:$versionCode,versionName:$versionName,tag:$tag,publishedAt:$publishedAt,minSdk:23,apk:$apk,packages:$packages,notes:[$note]}' > dist/update.json
+          echo "$sha  $apk_name" > dist/SHA256SUMS.txt
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "file=$out" >> "$GITHUB_OUTPUT"
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "pkg=$pkg" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -98,9 +121,9 @@ jobs:
           tag_name: ${{ steps.apk.outputs.tag }}
           name: myMusic BYD ${{ steps.apk.outputs.version }} (${{ steps.apk.outputs.code }})
           body: |
-            myMusic 双端统一白名单构建产物（`arm64-v8a`）。
+            myMusic 双端统一白名单构建产物（`${{ steps.apk.outputs.pkg }}` / `arm64-v8a`）。
             - `SHA-256`: `${{ steps.apk.outputs.sha }}`
             - 自定义签名: `${{ steps.sign.outputs.signed }}`
           files: dist/*
-          prerelease: true
-          make_latest: false
+          prerelease: false
+          make_latest: true
