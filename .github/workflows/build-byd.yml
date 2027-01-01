@@ -1,10 +1,16 @@
 name: Build BYD Unified APK
 
 on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "screenshots/**"
   workflow_dispatch:
     inputs:
       version_code:
-        description: "自定义 versionCode（留空则使用 200 + run_number）"
+        description: "自定义 versionCode（留空则自动按最新 byd-v* Tag +1）"
         required: false
         default: ""
       create_release:
@@ -12,6 +18,11 @@ on:
         required: false
         type: boolean
         default: true
+
+# 同一分支只保留最新一次构建，新任务启动时自动停止旧任务
+concurrency:
+  group: build-byd-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -57,14 +68,34 @@ jobs:
             echo "::warning::未配置 SIGN_KEY / SIGNING_PROPERTIES，将使用 debug 签名构建"
           fi
 
-      - name: Build bydRelease (arm64-v8a)
+      - name: Resolve next versionCode
+        id: ver
         env:
           INPUT_CODE: ${{ inputs.version_code }}
         run: |
-          CODE="${INPUT_CODE:-$((200 + GITHUB_RUN_NUMBER))}"
-          echo "Building myMusic bydRelease with VERSION_CODE=$CODE"
+          if [ -n "$INPUT_CODE" ]; then
+            CODE="$INPUT_CODE"
+          else
+            MAX_CODE=$(git ls-remote --tags origin 'refs/tags/byd-v*' \
+              | awk -F/ '{print $NF}' \
+              | sed -E 's/^byd-v[0-9]+\.[0-9]+\.([0-9]+)$/\1/' \
+              | grep -E '^[0-9]+$' \
+              | sort -n \
+              | tail -1)
+            MAX_CODE="${MAX_CODE:-214}"
+            if [ "$MAX_CODE" -lt 214 ]; then MAX_CODE=214; fi
+            CODE=$((MAX_CODE + 1))
+          fi
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "Resolved VERSION_CODE=$CODE"
+
+      - name: Build bydRelease (arm64-v8a)
+        env:
+          VERSION_CODE: ${{ steps.ver.outputs.code }}
+        run: |
+          echo "Building myMusic bydRelease with VERSION_CODE=$VERSION_CODE"
           chmod +x ./gradlew
-          VERSION_CODE="$CODE" ./gradlew :app:assembleBydRelease --no-daemon --max-workers=2 -Porg.gradle.jvmargs=-Xmx4g -Pkotlin.compiler.execution.strategy=in-process
+          ./gradlew :app:assembleBydRelease --no-daemon --max-workers=2 -Porg.gradle.jvmargs=-Xmx4g -Pkotlin.compiler.execution.strategy=in-process
 
       - name: Prepare artifact
         id: apk
@@ -115,7 +146,7 @@ jobs:
           retention-days: 30
 
       - name: Publish GitHub Release
-        if: inputs.create_release == true
+        if: github.event_name == 'push' || inputs.create_release == true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.apk.outputs.tag }}
