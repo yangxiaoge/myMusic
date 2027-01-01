@@ -221,6 +221,7 @@
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>
                 <action android:name="androidx.media3.session.MediaSessionService" />
+                <action android:name="com.vivo.musicwidgetmix.support.service" />
             </intent-filter>
         </service>
         <!-- 系统悬浮窗歌词：非导出的普通服务，复用本进程已有的媒体播放前台状态。 -->

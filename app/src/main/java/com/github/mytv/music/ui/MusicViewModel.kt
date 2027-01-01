@@ -239,6 +239,8 @@ import com.github.mytv.music.playback.VolumeNormalization
 import com.github.mytv.music.playback.shouldAnalyzeForAutomix
 import com.github.mytv.music.playback.applyMediaCardFavorite
 import com.github.mytv.music.playback.applyMediaCardLyrics
+import com.github.mytv.music.playback.VIVO_MUSIC_WIDGET_SUPPORT_EVENT_KEY
+import com.github.mytv.music.playback.VIVO_MUSIC_WIDGET_SUPPORT_EVENT_VALUE
 import com.github.mytv.music.widget.PlaybackSnapshot
 import com.github.mytv.music.widget.SearchRequest
 import com.github.mytv.music.widget.WidgetHub
@@ -8336,6 +8338,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             albumTrackNumber(song.extra, "track", "track_number")?.let { putInt(MEDIA_EXTRA_TRACK, it) }
             albumTrackNumber(song.extra, "disc", "disc_number")?.let { putInt(MEDIA_EXTRA_DISC, it) }
             if (introUrl.isNotBlank()) putString(AppleWidevineDrmCallback.EXTRA_DRM_INTRO_URL, introUrl)
+            putLong(VIVO_MUSIC_WIDGET_SUPPORT_EVENT_KEY, VIVO_MUSIC_WIDGET_SUPPORT_EVENT_VALUE)
         }
         val builder = MediaItem.Builder().setMediaId(song.key).setUri(song.url).setMediaMetadata(
             MediaMetadata.Builder()

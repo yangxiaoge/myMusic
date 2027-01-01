@@ -12,6 +12,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val FAVORITE_ACTION_PREFIX = "mymusic.favorite:"
+/**
+ * vivo 原子随身听通用协议支持位：基础播控(0x07) + 进度拖动(0x10) + 收藏爱心(0x40)
+ */
+internal const val VIVO_MUSIC_WIDGET_SUPPORT_EVENT_KEY = "vivomusicmix.media.metadata.support_event"
+internal const val VIVO_MUSIC_WIDGET_SUPPORT_EVENT_VALUE = 0x07L or 0x10L or 0x40L
 internal val mediaCardLyricsCommand by lazy { SessionCommand("mymusic.floating_lyrics", Bundle.EMPTY) }
 
 // Media3 比较 SessionCommand 时忽略 extras，曲目标识放进 action 才会触发旧卡片按钮更新。
