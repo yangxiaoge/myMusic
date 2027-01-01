@@ -1,0 +1,107 @@
+name: Build BYD Unified APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_code:
+        description: "自定义 versionCode（留空则使用 200 + run_number）"
+        required: false
+        default: ""
+      create_release:
+        description: "同时发布到 GitHub Releases"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-byd:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install Android SDK packages
+        run: |
+          SDKMANAGER="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools" -name sdkmanager -type f | head -1)
+          fi
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare signing config (optional secrets)
+        id: sign
+        env:
+          SIGN_KEY: ${{ secrets.SIGN_KEY }}
+          SIGNING_PROPERTIES: ${{ secrets.SIGNING_PROPERTIES }}
+        run: |
+          if [ -n "$SIGN_KEY" ] && [ -n "$SIGNING_PROPERTIES" ]; then
+            printf '%s' "$SIGNING_PROPERTIES" | base64 -d > signing.properties
+            printf '%s' "$SIGN_KEY" | base64 -d > keystore.jks
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "已加载自定义签名密钥"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::未配置 SIGN_KEY / SIGNING_PROPERTIES，将使用 debug 签名构建"
+          fi
+
+      - name: Build bydRelease (arm64-v8a)
+        env:
+          INPUT_CODE: ${{ inputs.version_code }}
+        run: |
+          CODE="${INPUT_CODE:-$((200 + GITHUB_RUN_NUMBER))}"
+          echo "VERSION_CODE=$CODE" >> "$GITHUB_ENV"
+          echo "Building myMusic bydRelease with VERSION_CODE=$CODE"
+          chmod +x ./gradlew
+          ./gradlew :app:assembleBydRelease --no-daemon --max-workers=2 -Porg.gradle.jvmargs=-Xmx4g -Pkotlin.compiler.execution.strategy=in-process
+
+      - name: Prepare artifact
+        id: apk
+        run: |
+          metadata=$(find app/build/outputs/apk/byd/release -name output-metadata.json | head -1)
+          version=$(jq -r '.elements[0].versionName' "$metadata")
+          code=$(jq -r '.elements[0].versionCode' "$metadata")
+          mkdir -p dist
+          src="app/build/outputs/apk/byd/release/myMusic-${version}-byd-arm64-v8a.apk"
+          out="dist/myMusic-${version}.${code}-byd-arm64-v8a.apk"
+          cp "$src" "$out"
+          sha=$(sha256sum "$out" | awk '{print $1}')
+          echo "$sha  $(basename "$out")" > dist/SHA256SUMS.txt
+          echo "tag=byd-v${version}.${code}" >> "$GITHUB_OUTPUT"
+          echo "file=$out" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: myMusic-byd-${{ steps.apk.outputs.version }}.${{ steps.apk.outputs.code }}
+          path: dist/*
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: inputs.create_release == true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.apk.outputs.tag }}
+          name: myMusic BYD ${{ steps.apk.outputs.version }} (${{ steps.apk.outputs.code }})
+          body: |
+            myMusic 双端统一白名单构建产物（`arm64-v8a`）。
+            - `SHA-256`: `${{ steps.apk.outputs.sha }}`
+            - 自定义签名: `${{ steps.sign.outputs.signed }}`
+          files: dist/*
+          prerelease: true
+          make_latest: false
