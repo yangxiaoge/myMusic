@@ -62,10 +62,9 @@ jobs:
           INPUT_CODE: ${{ inputs.version_code }}
         run: |
           CODE="${INPUT_CODE:-$((200 + GITHUB_RUN_NUMBER))}"
-          echo "VERSION_CODE=$CODE" >> "$GITHUB_ENV"
           echo "Building myMusic bydRelease with VERSION_CODE=$CODE"
           chmod +x ./gradlew
-          ./gradlew :app:assembleBydRelease --no-daemon --max-workers=2 -Porg.gradle.jvmargs=-Xmx4g -Pkotlin.compiler.execution.strategy=in-process
+          VERSION_CODE="$CODE" ./gradlew :app:assembleBydRelease --no-daemon --max-workers=2 -Porg.gradle.jvmargs=-Xmx4g -Pkotlin.compiler.execution.strategy=in-process
 
       - name: Prepare artifact
         id: apk
