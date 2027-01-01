@@ -1052,7 +1052,8 @@ private const val SlotCover = 8
 private val TopBarHeight = 52.dp
 private val PreviewHeight = 56.dp
 private val CoverMax = 320.dp
-private val CoverMin = 200.dp
+// 兼容车机三分屏等 480–645dp 矮高窗口：空间不足时允许封面继续缩小，避免两行歌词压到波浪进度条
+private val CoverMin = 96.dp
 private val IdealGaps = listOf(18.dp, 22.dp, 20.dp, 14.dp)
 private val MinGaps = listOf(8.dp, 14.dp, 12.dp, 10.dp)
 private val LyricsCoverSize = 52.dp

@@ -15,6 +15,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.C
+import androidx.media3.common.HeartRating
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -8340,12 +8341,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             if (introUrl.isNotBlank()) putString(AppleWidevineDrmCallback.EXTRA_DRM_INTRO_URL, introUrl)
             putLong(VIVO_MUSIC_WIDGET_SUPPORT_EVENT_KEY, VIVO_MUSIC_WIDGET_SUPPORT_EVENT_VALUE)
         }
+        val isFav = favorites.value.any { it.key == song.key }
         val builder = MediaItem.Builder().setMediaId(song.key).setUri(song.url).setMediaMetadata(
             MediaMetadata.Builder()
                 .setTitle(song.title)
                 .setArtist(song.displayArtist)
                 .setAlbumTitle(song.album)
                 .setArtworkUri(song.cover.takeIf { it.isNotBlank() }?.let(Uri::parse))
+                .setUserRating(HeartRating(isFav))
+                .setOverallRating(HeartRating(isFav))
                 .setExtras(extras)
                 .build()
         )
@@ -9820,6 +9824,22 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             // 与播放页共用本地收藏事务；平台同步失败仍走现有提示，不撤销本地结果。
             changeFavorite(song)
         }
+    }
+
+    /** vivo 原子岛等通过 Rating 设置收藏时保持幂等，避免重复点击反转状态。 */
+    internal suspend fun setFavoriteFromMediaSession(
+        mediaId: String,
+        favorite: Boolean,
+        currentMediaId: () -> String?,
+    ): Boolean {
+        awaitController() ?: return false
+        restoreJob?.await()
+        val activeId = currentMediaId() ?: return false
+        if (mediaId.isNotBlank() && mediaId != activeId) return false
+        val song = mediaCardFavoriteSong(base.value, activeId) ?: return false
+        val alreadyFavorite = favorites.value.any { it.key == song.key }
+        if (alreadyFavorite == favorite) return true
+        return changeFavorite(song) != null
     }
 
     /** 调用方在共享锁内发起，等窗口实际挂上或移除后才确认。 */

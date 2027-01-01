@@ -8,9 +8,11 @@ import com.github.mytv.music.data.native.MHubTls
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.HeartRating
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.common.Rating
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.exoplayer.DecoderReuseEvaluation
@@ -511,6 +513,7 @@ class PlaybackService : MediaSessionService() {
 
     private fun mediaCardCommands(favorite: SessionCommand?): SessionCommands =
         MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon().apply {
+            add(SessionCommand(SessionCommand.COMMAND_CODE_SESSION_SET_RATING))
             if (!isTelevision()) add(mediaCardLyricsCommand)
             favorite?.let { add(it) }
         }.build()
@@ -525,7 +528,35 @@ class PlaybackService : MediaSessionService() {
         )
     }
 
+    private fun syncFavoriteRatingMetadata() {
+        val app = application as? MyMusicApp ?: return
+        val exo = session?.player ?: return
+        val item = exo.currentMediaItem ?: return
+        val idx = exo.currentMediaItemIndex
+        if (idx !in 0 until exo.mediaItemCount) return
+        // 流媒体清单 replaceMediaItem 会触发重加载，跳过以避免播控闪烁
+        val path = item.localConfiguration?.uri?.path.orEmpty().lowercase()
+        if (path.endsWith(".m3u8") || path.endsWith(".mpd") || path.endsWith(".ism") || path.endsWith(".sdp")) return
+        val favorite = app.musicViewModel.isMediaCardFavorite(item.mediaId)
+        val userMatch = (item.mediaMetadata.userRating as? HeartRating)?.isHeart == favorite
+        val overallMatch = (item.mediaMetadata.overallRating as? HeartRating)?.isHeart == favorite
+        val hasVivoExtra = item.mediaMetadata.extras
+            ?.getLong(VIVO_MUSIC_WIDGET_SUPPORT_EVENT_KEY, 0L) == VIVO_MUSIC_WIDGET_SUPPORT_EVENT_VALUE
+        if (userMatch && overallMatch && hasVivoExtra) return
+        val mergedExtras = Bundle().apply {
+            item.mediaMetadata.extras?.let(::putAll)
+            putLong(VIVO_MUSIC_WIDGET_SUPPORT_EVENT_KEY, VIVO_MUSIC_WIDGET_SUPPORT_EVENT_VALUE)
+        }
+        val updated = item.mediaMetadata.buildUpon()
+            .setUserRating(HeartRating(favorite))
+            .setOverallRating(HeartRating(favorite))
+            .setExtras(mergedExtras)
+            .build()
+        exo.replaceMediaItem(idx, item.buildUpon().setMediaMetadata(updated).build())
+    }
+
     private fun refreshMediaButtonPreferences() {
+        syncFavoriteRatingMetadata()
         val currentSession = session ?: return
         val controller = currentSession.mediaNotificationControllerInfo ?: return
         val mediaId = currentSession.player.currentMediaItem?.mediaId
@@ -637,12 +668,60 @@ class PlaybackService : MediaSessionService() {
                 .build()
         }
 
-        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
-            if (session.isMediaNotificationController(controller)) accepted(session, controller)
-            else super.onConnect(session, controller)
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+            if (session.isMediaNotificationController(controller)) return accepted(session, controller)
+            val builder = MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+            val defaults = builder.build()
+            return builder
+                .setAvailableSessionCommands(
+                    defaults.availableSessionCommands.buildUpon()
+                        .add(SessionCommand(SessionCommand.COMMAND_CODE_SESSION_SET_RATING))
+                        .build(),
+                )
+                .build()
+        }
 
         override fun onPostConnect(session: MediaSession, controller: MediaSession.ControllerInfo) {
             if (session.isMediaNotificationController(controller)) refreshMediaButtonPreferences()
+        }
+
+        override fun onSetRating(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            rating: Rating,
+        ): ListenableFuture<SessionResult> {
+            val currentMediaId = session.player.currentMediaItem?.mediaId
+                ?: return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_INVALID_STATE))
+            return onSetRating(session, controller, currentMediaId, rating)
+        }
+
+        override fun onSetRating(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaId: String,
+            rating: Rating,
+        ): ListenableFuture<SessionResult> {
+            val heart = (rating as? HeartRating)?.isHeart
+                ?: return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE))
+            val app = application as? MyMusicApp
+                ?: return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
+            val future = SettableFuture.create<SessionResult>()
+            app.appScope.launch {
+                val success = try {
+                    app.musicViewModel.setFavoriteFromMediaSession(mediaId, heart) {
+                        if (this@PlaybackService.session === session) session.player.currentMediaItem?.mediaId else null
+                    }
+                } catch (e: CancellationException) {
+                    future.cancel(false)
+                    throw e
+                } catch (e: Exception) {
+                    AppLog.w("PlaybackService", "原子岛收藏切换失败: ${e.message}")
+                    false
+                }
+                refreshMediaButtonPreferences()
+                future.set(SessionResult(if (success) SessionResult.RESULT_SUCCESS else SessionResult.RESULT_ERROR_INVALID_STATE))
+            }
+            return future
         }
 
         override fun onCustomCommand(
